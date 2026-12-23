@@ -232,7 +232,6 @@
       phone: v("phone"),
       type: type,
       partner: type === "Single" ? "" : v("partner"),
-      notes: v("notes"),
       consent: "Yes",
       submittedAt: new Date().toISOString()
     };
