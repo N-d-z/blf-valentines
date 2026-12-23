@@ -4,12 +4,26 @@
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+  var endpoint = (cfg.formEndpoint || "").trim();
+  var isGoogle = endpoint.indexOf("script.google.com") !== -1;
+  var target = new Date(cfg.eventStart || "2027-02-14T16:00:00+01:00").getTime();
 
-  /* ---------- Header shadow on scroll ---------- */
-  var header = $("#header");
-  var onScroll = function () { header.classList.toggle("is-scrolled", window.scrollY > 24); };
+  /* ---------- Header shadow + Home button on scroll ---------- */
+  var header = $("#header"), toTop = $("#toTop");
+  var onScroll = function () {
+    header.classList.toggle("is-scrolled", window.scrollY > 24);
+    toTop.classList.toggle("is-shown", window.scrollY > 700);
+  };
   window.addEventListener("scroll", onScroll, { passive: true });
   onScroll();
+  // Every "Home" link goes to the very top of the page
+  $$('a[href="#top"]').forEach(function (a) {
+    a.addEventListener("click", function (e) {
+      e.preventDefault();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      if (history.replaceState) history.replaceState(null, "", location.pathname + location.search);
+    });
+  });
 
   /* ---------- Mobile menu ---------- */
   var menuBtn = $("#menuBtn"), menu = $("#mobileMenu");
@@ -18,11 +32,23 @@
     menuBtn.setAttribute("aria-expanded", String(open));
   };
   menuBtn.addEventListener("click", function () { setMenu(!menu.classList.contains("is-open")); });
-  $$("#mobileMenu a").forEach(function (a) { a.addEventListener("click", function () { setMenu(false); }); });
+  // Close the menu instantly first, then scroll, so the page doesn't shift under the scroll
+  $$("#mobileMenu a").forEach(function (a) {
+    a.addEventListener("click", function (e) {
+      var id = a.getAttribute("href");
+      e.preventDefault();
+      menu.style.transition = "none";
+      setMenu(false);
+      void menu.offsetHeight;
+      menu.style.transition = "";
+      if (id === "#top") { window.scrollTo({ top: 0, behavior: "smooth" }); return; }
+      var t = document.querySelector(id);
+      if (t) t.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  });
   document.addEventListener("keydown", function (e) { if (e.key === "Escape") setMenu(false); });
 
   /* ---------- Countdown ---------- */
-  var target = new Date(cfg.eventStart || "2027-02-14T16:00:00+01:00").getTime();
   var els = { d: $("#cdD"), h: $("#cdH"), m: $("#cdM"), s: $("#cdS") };
   var pad = function (n) { return n < 10 ? "0" + n : String(n); };
   var tick = function () {
@@ -57,11 +83,61 @@
     else { a.parentElement.style.display = "none"; }
   });
 
+  /* ---------- Seats: ask the Google Sheet how many are left ---------- */
+  // JSONP keeps this working without any extra server setup. Resolves null if unknown.
+  var getStatus = function () {
+    return new Promise(function (resolve) {
+      if (!isGoogle) return resolve(null);
+      var name = "__blffStatus" + Date.now() + Math.floor(Math.random() * 1000);
+      var s = document.createElement("script");
+      var done = function (v) { try { delete window[name]; } catch (e) { window[name] = undefined; } s.remove(); resolve(v); };
+      var timer = setTimeout(function () { done(null); }, 7000);
+      window[name] = function (data) { clearTimeout(timer); done(data && typeof data === "object" ? data : null); };
+      s.onerror = function () { clearTimeout(timer); done(null); };
+      s.src = endpoint + (endpoint.indexOf("?") === -1 ? "?" : "&") + "action=status&callback=" + name + "&t=" + Date.now();
+      document.body.appendChild(s);
+    });
+  };
+
+  var form = $("#registerForm");
+  var closedState = $("#closedState");
+  var formSeats = $("#formSeats");
+  var isClosed = false;
+  var seatsLeft = null; // null = unknown or no limit
+
+  var setSeatText = function (text) { $$("[data-seat-text]").forEach(function (el) { el.textContent = text; }); };
+
+  var closeRegistration = function (reason) {
+    isClosed = true;
+    document.documentElement.classList.add("is-closed");
+    setSeatText(reason === "ended" ? "Registration has closed." : "Registration is closed. All seats have been taken.");
+    $$("[data-cta-label]").forEach(function (el) { el.textContent = "Registration closed"; });
+    $$(".nav-cta [data-cta], .mobile-menu [data-cta]").forEach(function (el) { el.textContent = "Closed"; });
+    if (reason === "ended") $("#closedMsg").textContent = "The gala has begun. Thank you to everyone who registered.";
+    form.style.display = "none";
+    $("#success").classList.remove("is-shown");
+    closedState.hidden = false;
+  };
+
+  var applyStatus = function (st) {
+    if (Date.now() >= target) return closeRegistration("ended");
+    if (!st) return;
+    if (st.open === false) return closeRegistration(st.reason === "ended" ? "ended" : "full");
+    seatsLeft = typeof st.remaining === "number" ? st.remaining : null;
+    var below = typeof cfg.showSeatsLeftBelow === "number" ? cfg.showSeatsLeftBelow : 30;
+    if (seatsLeft !== null && seatsLeft <= below) {
+      var t = seatsLeft === 1 ? "Only 1 seat left." : "Only " + seatsLeft + " seats left.";
+      setSeatText("Registration is open. " + t);
+      formSeats.textContent = t + " Registration closes automatically once they're taken.";
+      formSeats.hidden = false;
+    }
+  };
+  applyStatus(null);
+  getStatus().then(applyStatus);
+
   /* ---------- Sending ---------- */
   // Google Apps Script receives JSON as plain text (no CORS preflight).
-  // Formspree and PHP receive regular form fields.
   var send = function (data) {
-    var endpoint = (cfg.formEndpoint || "").trim();
     if (!endpoint) {
       try {
         var list = JSON.parse(localStorage.getItem("blf_submissions") || "[]");
@@ -70,7 +146,7 @@
       } catch (e) { /* storage unavailable: still show success in demo mode */ }
       return new Promise(function (res) { setTimeout(res, 900); });
     }
-    if (endpoint.indexOf("script.google.com") !== -1) {
+    if (isGoogle) {
       return fetch(endpoint, {
         method: "POST",
         mode: "no-cors",
@@ -100,14 +176,14 @@
     if (inp) inp.focus({ preventScroll: true });
   };
 
-  /* ---------- Waitlist form ---------- */
-  var form = $("#waitlistForm");
+  /* ---------- Registration form ---------- */
   var partnerRow = $("#partnerRow");
   var partnerInput = $("#f-partner");
   var alertBox = $("#formAlert");
   var submitBtn = $("#submitBtn");
   var submitLabel = $("#submitLabel");
   var success = $("#success");
+  var showAlert = function (msg) { alertBox.textContent = msg; alertBox.classList.add("is-shown"); };
 
   var showPartner = function (show) {
     partnerRow.classList.toggle("is-shown", show);
@@ -124,6 +200,7 @@
   // Pass buttons preselect the attendance type
   $$("[data-reserve]").forEach(function (btn) {
     btn.addEventListener("click", function () {
+      if (isClosed) return;
       var r = $('input[name="type"][value="' + btn.dataset.reserve + '"]', form);
       if (r) { r.checked = true; r.dispatchEvent(new Event("change")); }
       setTimeout(function () { $("#f-name").focus({ preventScroll: true }); }, 700);
@@ -132,6 +209,7 @@
 
   form.addEventListener("submit", function (e) {
     e.preventDefault();
+    if (isClosed) return;
     alertBox.classList.remove("is-shown");
     var v = function (n) { return form.elements[n].value.trim(); };
     var typeEl = $('input[name="type"]:checked', form);
@@ -146,8 +224,9 @@
     if (form.elements.company.value) return; // spam trap
 
     var type = typeEl.value;
+    var seatsNeeded = type === "Single" ? 1 : 2;
     var data = {
-      formType: "waitlist",
+      formType: "registration",
       name: v("name"),
       email: v("email"),
       phone: v("phone"),
@@ -159,25 +238,37 @@
     };
 
     submitBtn.disabled = true;
-    submitLabel.innerHTML = spinnerHTML("Saving your place");
-    send(data).then(function () {
+    submitLabel.innerHTML = spinnerHTML("Checking seats");
+    // Re-check seats right before sending, so nobody registers into a full room
+    getStatus().then(function (st) {
+      if (Date.now() >= target) { closeRegistration("ended"); return "stop"; }
+      if (st && st.open === false) { closeRegistration("full"); return "stop"; }
+      if (st && typeof st.remaining === "number" && st.remaining < seatsNeeded) {
+        applyStatus(st);
+        showAlert("Only 1 seat is left, so we can't register a couple. You can still register as a single.");
+        return "stop";
+      }
+      submitLabel.innerHTML = spinnerHTML("Saving your place");
+      return send(data);
+    }).then(function (res) {
+      if (res === "stop") return;
       var first = data.name.split(/\s+/)[0];
       var what = type === "Single"
         ? "a Singles Pass"
         : "a Couples Pass" + (data.partner ? " for you and " + data.partner.split(/\s+/)[0] : "");
-      $("#successMsg").textContent = "Thank you, " + first + ". We've saved your interest in " + what +
-        ". Look out for an email to " + data.email + " and a WhatsApp message from us.";
+      $("#successMsg").textContent = "Thank you, " + first + ". We've registered you for " + what +
+        ". Look out for an email to " + data.email + " and a WhatsApp message with your payment link.";
       form.style.display = "none";
       success.classList.add("is-shown");
       success.focus({ preventScroll: true });
       $("#formCard").scrollIntoView({ behavior: "smooth", block: "center" });
       hearts();
+      getStatus().then(applyStatus);
     }).catch(function () {
-      alertBox.textContent = "Your details didn't send. Check your internet connection and try again.";
-      alertBox.classList.add("is-shown");
+      showAlert("Your details didn't send. Check your internet connection and try again.");
     }).then(function () {
       submitBtn.disabled = false;
-      submitLabel.textContent = "Join the Waitlist";
+      submitLabel.textContent = "Register";
     });
   });
 
@@ -185,6 +276,7 @@
     form.reset();
     showPartner(false);
     success.classList.remove("is-shown");
+    if (isClosed) { closedState.hidden = false; return; }
     form.style.display = "";
     $("#f-name").focus();
   });
@@ -195,7 +287,7 @@
     for (var i = 0; i < 14; i++) {
       var h = document.createElement("span");
       h.className = "heart-p";
-      h.textContent = "♥";
+      h.textContent = "\u2665";
       h.style.left = (12 + Math.random() * 76) + "%";
       h.style.fontSize = (12 + Math.random() * 16) + "px";
       h.style.color = Math.random() > 0.5 ? "#D6B77A" : "#641E32";

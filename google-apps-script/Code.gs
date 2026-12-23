@@ -1,33 +1,46 @@
 /**
- * BLFF Valentine's Gala — waitlist sign-ups and partner enquiries.
+ * BLFF Valentine's Gala — registrations and partner enquiries.
  *
  * Paste this whole file into Extensions → Apps Script of your Google Sheet.
  * Setup steps are in SETUP.md next to this file.
  */
 
-// 1. Your email. You get a short notification for every sign-up and enquiry.
+// 1. Your email. You get a short notification for every registration and enquiry.
 const NOTIFY_EMAIL = 'you@example.com';
 
-// 2. Send each guest a "you're on the waitlist" email? (true or false)
+// 2. Seat limit. Registration closes automatically once this many seats are taken.
+//    A single uses 1 seat, a couple uses 2. Set to 0 for no limit.
+const CAPACITY = 0;
+
+// 3. Paystack payment links (leave '' until you have them).
+//    When set, they go into each guest's registration email.
+const PAYMENT_LINK_SINGLE = '';
+const PAYMENT_LINK_COUPLE = '';
+
+// 4. Send each guest a registration email? (true or false)
 const SEND_CONFIRMATION = true;
 
-// 3. Shown as the sender name on emails from this script.
+// 5. Shown as the sender name on emails from this script.
 const SENDER_NAME = "BLFF Valentine's Gala";
 
 const EVENT = {
   name: "Love, Faith & Real Life: The Valentine's Gala",
   date: 'Sunday, 14 February 2027',
   time: '4:00 PM',
+  start: new Date('2027-02-14T16:00:00+01:00'), // registration closes at this moment
   venue: 'Golden Tulip La Kings, Port Harcourt',
-  dress: 'Black Tie & Velvet Glamour',
+  dress: 'Native formal or English formal',
+  priceSingle: '₦35,000 per person',
+  priceCouple: '₦70,000 per couple',
   site: 'https://blff-valentines.vercel.app'
 };
 
-const WAITLIST_SHEET = 'Waitlist';
+const REG_SHEET = 'Registrations';
 const PARTNER_SHEET = 'Partner enquiries';
-const WAITLIST_HEADERS = ['Submitted', 'Name', 'Email', 'Phone / WhatsApp', 'Attending as', "Partner's name", 'Dietary / table notes', 'Consent', 'Status'];
+const REG_HEADERS = ['Submitted', 'Name', 'Email', 'Phone / WhatsApp', 'Attending as', "Partner's name", 'Dietary / table notes', 'Consent', 'Status'];
 const PARTNER_HEADERS = ['Submitted', 'Name', 'Organisation', 'Email', 'Phone / WhatsApp', 'How they would like to partner', 'Status'];
 const TYPES = ['Single', 'Married Couple', 'Engaged'];
+const NEW_STATUS = 'Registered, awaiting payment';
 
 /* ---------- Web app entry points ---------- */
 
@@ -38,7 +51,7 @@ function doPost(e) {
     const d = parse_(e);
     if (d.company) return json_({ ok: true }); // spam trap filled in: ignore quietly
     if (d.formType === 'partner') savePartner_(d);
-    else saveWaitlist_(d);
+    else saveRegistration_(d);
     return json_({ ok: true });
   } catch (err) {
     console.error(err);
@@ -48,22 +61,55 @@ function doPost(e) {
   }
 }
 
-function doGet() {
-  return ContentService.createTextOutput('BLFF sign-up form is connected and working.');
+/** The website calls this to ask how many seats are left. */
+function doGet(e) {
+  const p = (e && e.parameter) || {};
+  const st = status_();
+  if (p.callback && /^[A-Za-z_$][\w$]{0,60}$/.test(p.callback)) {
+    return ContentService.createTextOutput(p.callback + '(' + JSON.stringify(st) + ');')
+      .setMimeType(ContentService.MimeType.JAVASCRIPT);
+  }
+  return ContentService.createTextOutput(
+    'BLFF registration form is connected and working. ' +
+    (st.open ? 'Registration is open' + (st.remaining === null ? '.' : ', ' + st.remaining + ' of ' + st.capacity + ' seats left.') : 'Registration is closed.')
+  );
 }
 
 /** Run this once from the editor so Google asks for permission to use your Sheet and email. */
 function authorize() {
   SpreadsheetApp.getActiveSpreadsheet();
   MailApp.getRemainingDailyQuota();
-  sheet_(WAITLIST_SHEET, WAITLIST_HEADERS);
+  sheet_(REG_SHEET, REG_HEADERS);
   sheet_(PARTNER_SHEET, PARTNER_HEADERS);
-  console.log('All set. Emails left today: ' + MailApp.getRemainingDailyQuota());
+  console.log('All set. ' + JSON.stringify(status_()) + ' Emails left today: ' + MailApp.getRemainingDailyQuota());
+}
+
+/* ---------- Seats ---------- */
+
+/** Seats taken = every registration row not marked "Cancelled" (single 1, couple 2). */
+function seatsTaken_() {
+  const sh = sheet_(REG_SHEET, REG_HEADERS);
+  const n = sh.getLastRow() - 1;
+  if (n <= 0) return 0;
+  return sh.getRange(2, 1, n, REG_HEADERS.length).getValues().reduce(function (sum, r) {
+    if (String(r[8]).trim().toLowerCase() === 'cancelled') return sum;
+    if (!r[1]) return sum;
+    return sum + (r[4] === 'Single' ? 1 : 2);
+  }, 0);
+}
+
+function status_() {
+  const taken = seatsTaken_();
+  const limited = CAPACITY > 0;
+  const remaining = limited ? Math.max(0, CAPACITY - taken) : null;
+  if (new Date() >= EVENT.start) return { open: false, reason: 'ended', remaining: remaining, capacity: limited ? CAPACITY : null };
+  if (limited && remaining <= 0) return { open: false, reason: 'full', remaining: 0, capacity: CAPACITY };
+  return { open: true, remaining: remaining, capacity: limited ? CAPACITY : null };
 }
 
 /* ---------- Saving ---------- */
 
-function saveWaitlist_(d) {
+function saveRegistration_(d) {
   const name = clean_(d.name, 120);
   const email = clean_(d.email, 160);
   const phone = clean_(d.phone, 40);
@@ -71,18 +117,23 @@ function saveWaitlist_(d) {
   if (name.length < 2 || !isEmail_(email) || phone.replace(/\D/g, '').length < 7 || TYPES.indexOf(type) === -1) {
     throw new Error('Missing or invalid fields');
   }
+  const seats = type === 'Single' ? 1 : 2;
+  const st = status_();
+  if (!st.open) throw new Error('Registration is closed');
+  if (st.remaining !== null && st.remaining < seats) throw new Error('Not enough seats left');
+
   const partner = type === 'Single' ? '' : clean_(d.partner, 120);
   const notes = clean_(d.notes, 1000);
 
-  const sh = sheet_(WAITLIST_SHEET, WAITLIST_HEADERS);
-  sh.appendRow([now_(), safe_(name), email, safe_(phone), type, safe_(partner), safe_(notes), d.consent === 'Yes' ? 'Yes' : 'No', 'Waitlisted']);
-  const total = sh.getLastRow() - 1;
+  sheet_(REG_SHEET, REG_HEADERS).appendRow([now_(), safe_(name), email, safe_(phone), type, safe_(partner), safe_(notes), d.consent === 'Yes' ? 'Yes' : 'No', NEW_STATUS]);
+  const taken = seatsTaken_();
+  const left = CAPACITY > 0 ? Math.max(0, CAPACITY - taken) : null;
 
-  if (SEND_CONFIRMATION && quota_() >= 1) sendGuestConfirmation_(name, email, type, partner);
+  if (SEND_CONFIRMATION && quota_() >= 1) sendGuestEmail_(name, email, type, partner);
   if (quota_() >= 1) {
     MailApp.sendEmail({
       to: NOTIFY_EMAIL,
-      subject: 'New waitlist sign-up: ' + name + ' (' + type + ')',
+      subject: 'New registration: ' + name + ' (' + type + ')',
       name: SENDER_NAME,
       body: [
         'Name: ' + name,
@@ -91,9 +142,19 @@ function saveWaitlist_(d) {
         'Attending as: ' + type + (partner ? ' with ' + partner : ''),
         notes ? 'Notes: ' + notes : null,
         '',
-        'Sign-ups so far: ' + total,
+        'Seats taken: ' + taken + (CAPACITY > 0 ? ' of ' + CAPACITY + ' (' + left + ' left)' : ''),
         'Open the sheet: ' + SpreadsheetApp.getActiveSpreadsheet().getUrl()
       ].filter(function (l) { return l !== null; }).join('\n')
+    });
+  }
+  if (left === 0 && quota_() >= 1) {
+    MailApp.sendEmail({
+      to: NOTIFY_EMAIL,
+      subject: 'BLFF Valentine\'s Gala is full: registration has closed',
+      name: SENDER_NAME,
+      body: 'All ' + CAPACITY + ' seats are taken, so the website has stopped accepting registrations.\n\n' +
+        'To reopen it, raise CAPACITY in the script (then Deploy → Manage deployments → New version), ' +
+        'or mark unpaid registrations as "Cancelled" in the Status column to free their seats.'
     });
   }
 }
@@ -130,29 +191,34 @@ function savePartner_(d) {
   if (SEND_CONFIRMATION && quota_() >= 1) {
     MailApp.sendEmail({
       to: email,
-      subject: "Thank you for your interest in partnering with BLFF",
+      subject: 'Thank you for your interest in partnering with BLFF',
       name: SENDER_NAME,
       replyTo: NOTIFY_EMAIL,
       htmlBody: wrap_(
         '<p>Dear ' + esc_(first_(name)) + ',</p>' +
         '<p>Thank you for your interest in supporting <b>' + esc_(EVENT.name) + '</b> on ' + esc_(EVENT.date) + '. ' +
-        'A member of the Body Life for Families team will be in touch soon.</p>' +
+        'A member of the BLFF (Body Life for Families) team will be in touch soon.</p>' +
         '<p>With gratitude,<br>The BLFF family</p>'
       )
     });
   }
 }
 
-function sendGuestConfirmation_(name, email, type, partner) {
-  const pass = type === 'Single' ? 'a Singles Pass' : 'a Couples Pass' + (partner ? ' for you and ' + first_(partner) : '');
+function sendGuestEmail_(name, email, type, partner) {
+  const single = type === 'Single';
+  const pass = single ? 'a Singles Pass (' + EVENT.priceSingle + ')' : 'a Couples Pass (' + EVENT.priceCouple + ')' + (partner ? ' for you and ' + first_(partner) : '');
+  const link = single ? PAYMENT_LINK_SINGLE : PAYMENT_LINK_COUPLE;
+  const payStep = link
+    ? '<li>Pay securely with Paystack to confirm your seat: <a href="' + esc_(link) + '" style="color:#641E32;font-weight:bold">pay here</a>.</li>'
+    : '<li>We\'ll send your Paystack payment link by email and WhatsApp shortly.</li>';
   MailApp.sendEmail({
     to: email,
-    subject: "You're on the waitlist: BLFF Valentine's Gala",
+    subject: "You're registered: BLFF Valentine's Gala",
     name: SENDER_NAME,
     replyTo: NOTIFY_EMAIL,
     htmlBody: wrap_(
       '<p>Dear ' + esc_(first_(name)) + ',</p>' +
-      '<p>Thank you for joining the waitlist for <b>' + esc_(EVENT.name) + '</b>. We\'ve noted your interest in ' + esc_(pass) + '.</p>' +
+      '<p>Thank you for registering for <b>' + esc_(EVENT.name) + '</b>. We\'ve noted ' + esc_(pass) + '.</p>' +
       '<table style="margin:18px 0;border-collapse:collapse;font-size:15px">' +
         row_('When', EVENT.date + ', ' + EVENT.time) +
         row_('Where', EVENT.venue) +
@@ -160,11 +226,10 @@ function sendGuestConfirmation_(name, email, type, partner) {
       '</table>' +
       '<p style="margin-bottom:6px"><b>What happens next</b></p>' +
       '<ol style="margin-top:0;padding-left:20px;line-height:1.6">' +
-        '<li>We\'ll send early-bird prices and your payment link by email and WhatsApp.</li>' +
-        '<li>Payment confirms your booking. Seats are allocated after payment, subject to availability.</li>' +
-        '<li>Your confirmation and event instructions follow after payment.</li>' +
+        payStep +
+        '<li>Payment confirms your seat.</li>' +
+        '<li>Your confirmation and event details follow after payment.</li>' +
       '</ol>' +
-      '<p>Joining the waitlist is free and does not reserve a seat yet.</p>' +
       '<p>With love,<br>The BLFF family</p>'
     )
   });

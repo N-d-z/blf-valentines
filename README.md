@@ -11,7 +11,7 @@ assets/js/config.js      ← settings: countdown time, form destination, social 
 assets/js/main.js        countdown, menu, forms
 assets/img/photos/       event photos (cropped and compressed)
 assets/fonts/            self-hosted fonts
-google-apps-script/      Google Sheet script + SETUP.md for collecting sign-ups
+google-apps-script/      Google Sheet script + SETUP.md: registrations, seat limit, emails
 _src/                    page source with {{i:icon}} placeholders, icons, build script
 submit.php, data/        optional sign-up saver if hosted on cPanel/PHP instead
 ```
@@ -22,12 +22,12 @@ Edit `_src/index.src.html`, then run `python3 _src/build.py` to regenerate `inde
 
 ## Settings — `assets/js/config.js`
 - `eventStart` — start time for the countdown (4:00 PM Lagos time, 14 Feb 2027).
-- `formEndpoint` — where sign-ups and partner enquiries go. Empty = demo mode (nothing is saved centrally).
-  Use the Google Sheet web app URL from `google-apps-script/SETUP.md`.
+- `formEndpoint` — the Google Sheet web app URL (see `google-apps-script/SETUP.md`). Empty = demo mode.
+- `showSeatsLeftBelow` — show "Only N seats left" once this few remain. The seat limit itself is `CAPACITY` in the script.
 - `socials` — Instagram / Facebook / YouTube / WhatsApp links. Empty ones are hidden.
 
 ## Data sent by the forms
-Waitlist: `formType=waitlist, name, email, phone, type (Single | Married Couple | Engaged), partner, notes, consent, submittedAt`
+Registration: `formType=registration, name, email, phone, type (Single | Married Couple | Engaged), partner, notes, consent, submittedAt`
 Partner enquiry: `formType=partner, name, organisation, email, phone, message, submittedAt`
 
 ## Hosting elsewhere
