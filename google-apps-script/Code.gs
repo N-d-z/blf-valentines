@@ -10,7 +10,7 @@ const NOTIFY_EMAIL = 'you@example.com';
 
 // 2. Seat limit. Registration closes automatically once this many seats are taken.
 //    A single uses 1 seat, a couple uses 2. Set to 0 for no limit.
-const CAPACITY = 0;
+const CAPACITY = 400;
 
 // 3. Paystack payment links (leave '' until you have them).
 //    When set, they go into each guest's registration email.
