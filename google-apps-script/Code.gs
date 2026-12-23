@@ -14,7 +14,7 @@ const CAPACITY = 400;
 
 // 3. Paystack payment links (leave '' until you have them).
 //    When set, they go into each guest's registration email.
-const PAYMENT_LINK_SINGLE = 'https://paystack.shop/pay/z5b2eeat-7';
+const PAYMENT_LINK_SINGLE = 'https://paystack.shop/pay/blff-singles';
 const PAYMENT_LINK_COUPLE = 'https://paystack.shop/pay/blff-couples';
 
 // 4. Send each guest a registration email? (true or false)

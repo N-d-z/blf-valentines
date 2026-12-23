@@ -13,7 +13,7 @@ window.BLF_CONFIG = {
 
   // Paystack payment pages, shown as a "Pay now" button after registering.
   paymentLinks: {
-    single: "https://paystack.shop/pay/z5b2eeat-7",
+    single: "https://paystack.shop/pay/blff-singles",
     couple: "https://paystack.shop/pay/blff-couples"
   },
 
