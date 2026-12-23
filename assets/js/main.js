@@ -257,6 +257,9 @@
         : "a Couples Pass" + (data.partner ? " for you and " + data.partner.split(/\s+/)[0] : "");
       $("#successMsg").textContent = "Thank you, " + first + ". We've registered you for " + what +
         ". Look out for an email to " + data.email + " and a WhatsApp message with your payment link.";
+      var links = cfg.paymentLinks || {}, pay = $("#payBtn");
+      var link = type === "Single" ? links.single : links.couple;
+      if (link) { pay.href = link; pay.textContent = "Pay now: " + (type === "Single" ? "\u20a635,000" : "\u20a670,000"); pay.hidden = false; } else pay.hidden = true;
       form.style.display = "none";
       success.classList.add("is-shown");
       success.focus({ preventScroll: true });

@@ -14,8 +14,8 @@ const CAPACITY = 400;
 
 // 3. Paystack payment links (leave '' until you have them).
 //    When set, they go into each guest's registration email.
-const PAYMENT_LINK_SINGLE = '';
-const PAYMENT_LINK_COUPLE = '';
+const PAYMENT_LINK_SINGLE = 'https://paystack.shop/pay/z5b2eeat-7';
+const PAYMENT_LINK_COUPLE = 'https://paystack.shop/pay/blff-couples';
 
 // 4. Send each guest a registration email? (true or false)
 const SEND_CONFIRMATION = true;
@@ -227,7 +227,7 @@ function sendGuestEmail_(name, email, type, partner) {
       '<p style="margin-bottom:6px"><b>What happens next</b></p>' +
       '<ol style="margin-top:0;padding-left:20px;line-height:1.6">' +
         payStep +
-        '<li>Payment confirms your seat.</li>' +
+        '<li>Please pay with this same email address, so we can match your payment. Payment confirms your seat.</li>' +
         '<li>Your confirmation and event details follow after payment.</li>' +
       '</ol>' +
       '<p>With love,<br>The BLFF family</p>'

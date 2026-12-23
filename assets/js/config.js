@@ -11,6 +11,12 @@ window.BLF_CONFIG = {
   // Leave empty ("") to run in demo mode: nothing is saved anywhere except the visitor's own browser.
   formEndpoint: "https://script.google.com/macros/s/AKfycbwSfUnZNTEcan8-UExiNy1ALKM63QuDARqo4ApTZzdlU8V1zKoGO54NsJQanayNZ8RA/exec",
 
+  // Paystack payment pages, shown as a "Pay now" button after registering.
+  paymentLinks: {
+    single: "https://paystack.shop/pay/z5b2eeat-7",
+    couple: "https://paystack.shop/pay/blff-couples"
+  },
+
   // Show "Only N seats left" once this many seats or fewer remain.
   showSeatsLeftBelow: 30,
 

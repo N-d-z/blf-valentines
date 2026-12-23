@@ -690,3 +690,4 @@ fieldset.field { border: 0; margin: 0; padding: 0; }
 .to-top.is-shown { opacity: 1; transform: none; pointer-events: auto; }
 .to-top:hover { background: var(--burgundy); }
 .closed .success-seal .icon svg path { fill: none; }
+#payBtn { margin-top: 1.4rem; }
